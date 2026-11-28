@@ -33,6 +33,13 @@
 @media(max-width:900px){#panel-results .log-text-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){#training-heading #student-toolbar{min-width:0;flex-basis:100%;flex-wrap:wrap}#training-heading #student-toolbar .status-filter{width:100%}#panel-results .profile-summary-grid,#panel-results .log-text-grid{grid-template-columns:1fr}}
 </style>
+<style>
+.report-dialog{width:1100px;max-height:94dvh;padding:12px}
+.report-dialog .dialog-head{margin-bottom:8px}
+#report-title{overflow-wrap:anywhere}
+#report-preview{display:block;width:100%;height:72dvh;border:1px solid var(--line);border-radius:5px}
+.report-dialog .report-open{display:inline-block;margin-top:8px}
+</style>
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner"><div><a class="brand crm-link" href="File_CRM_huanluyen.html">SHINE CRM</a><span id="identity" class="identity"></span></div><div class="top-actions"><a class="crm-link" href="File_CRM_huanluyen.html">Về CRM</a><button id="refresh-button" type="button">Tải lại</button><button id="logout-button" type="button">Đăng xuất</button></div></div></header>
@@ -63,6 +70,11 @@
 </div></main>
 <div id="toasts" class="toast-area" aria-live="polite"></div>
 <dialog id="slot-dialog"><div class="dialog-head"><h2 id="slot-title"></h2><button type="button" id="close-slot" aria-label="Đóng">×</button></div><form id="slot-form"><div id="slot-coach-field" class="form-row" hidden><label for="slot-coach">HLV phụ trách ca</label><select id="slot-coach"></select></div><label for="slot-student">Học viên đang học</label><input id="slot-student" type="search" list="active-students" autocomplete="off" placeholder="Nhập tên hoặc SĐT"><datalist id="active-students"></datalist><div class="form-actions"><button id="clear-slot" type="button">Xoá ca</button><button id="save-slot" class="primary" type="submit">Lưu ca</button></div></form></dialog>
+<dialog id="report-dialog" class="report-dialog" aria-labelledby="report-title">
+  <div class="dialog-head"><h2 id="report-title">Phiếu kiểm tra</h2><button id="close-report" type="button">Đóng</button></div>
+  <iframe id="report-preview" title="Nội dung phiếu kiểm tra PDF"></iframe>
+  <a id="report-open" class="report-open" target="_blank" rel="noopener noreferrer">Mở ở tab mới nếu không thấy bản xem trước</a>
+</dialog>
 <dialog id="image-dialog" class="image-dialog"><div class="dialog-head"><h2 id="image-title"></h2><button id="close-image" type="button">Đóng ảnh</button></div><img id="image-preview" alt=""></dialog>
 <script src="crm-huanluyen-config.js"></script>
 <script>
@@ -163,9 +175,12 @@ function toast(message, error=false) {
   const node=document.createElement("div"); node.className="toast"+(error?" error":"");node.textContent=message;$("toasts").append(node);setTimeout(()=>node.remove(),3500);
 }
 function errorMessage(status) {
+  if (status === "report_not_found") return "Không tìm thấy phiếu hoặc phiếu không còn mở được.";
+  if (status === "report_too_large") return "Phiếu vượt quá giới hạn xem 10 MB.";
+  if (status === "invalid_report") return "Phiếu PDF chưa hợp lệ.";
   return ({forbidden:"Anh/chị không còn quyền truy cập học viên này. Hãy tải lại danh sách.",training_setup_required:"Admin cần chạy caiDatTrangHuanLuyen trong Apps Script bản thử.",conflict:"Dữ liệu đã thay đổi ở phiên khác. Hãy tải lại trước khi lưu tiếp.",busy:"Hệ thống đang xử lý. Vui lòng thử lại.",student_not_active:"Hãy chọn học viên đang học và được giao cho anh/chị.",schedule_conflict:"Học viên đã có ca học trùng giờ. Chưa lưu thay đổi.",invalid_training:"Một số thông tin chưa hợp lệ. Hãy kiểm tra lại.",profile_too_long:"Thông tin huấn luyện quá dài. Hãy rút gọn ghi chú để lưu.",photo_setup_required:"Admin cần chạy caiDatLuuAnhCRM trong dự án Apps Script bản thử.",photo_binding_conflict:"Thư mục ảnh đang không khớp hồ sơ. Hãy báo Admin kiểm tra.",invalid_photo:"Ảnh phải là JPG, PNG hoặc WebP, tối đa 4 MB.",photo_not_found:"Không tìm thấy ảnh."})[status] || "Chưa xác nhận được thao tác. Vui lòng thử lại.";
 }
-function goLogin() { clearWeekCache();state.profileDirty=false;state.logDirty=false;state.uploadBusy=false;state.user=null;localStorage.removeItem(SESSION_KEY);localStorage.removeItem(DATA_KEY);location.replace(CONFIG.CRM_FILE || "File_CRM_huanluyen.html"); }
+function goLogin() { closeReportPreview();clearWeekCache();state.profileDirty=false;state.logDirty=false;state.uploadBusy=false;state.user=null;localStorage.removeItem(SESSION_KEY);localStorage.removeItem(DATA_KEY);location.replace(CONFIG.CRM_FILE || "File_CRM_huanluyen.html"); }
 async function api(action, fields={}) {
   const response=await fetch(CONFIG.DATA_SCRIPT_URL,{method:"POST",body:JSON.stringify({action,token:state.token,...fields}),signal:AbortSignal.timeout(60000)});
   if(!response.ok) throw new Error("Kết nối với hệ thống bị gián đoạn.");
@@ -199,7 +214,7 @@ async function chooseStudent(id){
   if(state.busy){$("student-picker").value=selectedStudent()?studentOption(selectedStudent()):"";toast("Hãy chờ thao tác hiện tại hoàn tất.");return;}
   if(!canLeaveDraft()){$("student-picker").value=selectedStudent()?studentOption(selectedStudent()):"";return;}
   state.studentId=id;state.profileDirty=false;state.logDirty=false;state.mediaVersion++;state.logsVersion++;
-  $("image-dialog").close();$("image-preview").removeAttribute("src");
+  closeReportPreview();$("image-dialog").close();$("image-preview").removeAttribute("src");
   renderStudent();
   if(id&&state.tab==="results")await loadLogs();
   if(id&&state.tab==="intake"){openIntakeDialog();void loadMedia();}
@@ -216,7 +231,7 @@ async function bootstrap(silent=false){
   renderPicker();banner("");
   if(state.studentId&&!selectedStudent()){
     state.studentId="";state.profileDirty=false;state.logDirty=false;state.mediaVersion++;state.logsVersion++;
-    $("image-dialog").close();$("image-preview").removeAttribute("src");closeIntakeDialog();$("student-picker").value="";renderStudent();
+    closeReportPreview();$("image-dialog").close();$("image-preview").removeAttribute("src");closeIntakeDialog();$("student-picker").value="";renderStudent();
     toast("Danh sách học viên được giao đã thay đổi.");
   }else if(!silent||JSON.stringify(previous)!==JSON.stringify(selectedStudent())){
     if(!hasDraft())renderStudent();
@@ -374,13 +389,67 @@ async function saveLog(event){
   state.logs=state.logs.filter(log=>log.id!==result.log.id);state.logs.push(result.log);state.logs.sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt));
   resetLogForm();renderLogs();toast("Đã lưu buổi tập.");
 }
+function clearReportPreview() {
+  const link = $("report-open");
+  const url = link.getAttribute("href");
+  $("report-preview").removeAttribute("src");
+  link.removeAttribute("href");
+  if (url) URL.revokeObjectURL(url);
+}
+function closeReportPreview() {
+  $("report-dialog").close();
+  clearReportPreview();
+}
+function showReportPreview(name, base64) {
+  if (typeof base64 !== "string" || !base64.startsWith("JVBERi0")) throw new Error("Phiếu PDF chưa hợp lệ.");
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], {type: "application/pdf"}));
+  clearReportPreview();
+  $("report-title").textContent = name;
+  $("report-open").href = url;
+  $("report-preview").src = url;
+  if (!$("report-dialog").open) $("report-dialog").showModal();
+}
 async function loadMedia(){
   const student=selectedStudent();if(!student)return;
   const version=++state.mediaVersion;
   for(const id of ['before-gallery','after-gallery','report-list'])$(id).replaceChildren();
   $("before-status").textContent="Đang tải ảnh…";
   const photos=async()=>{try{const result=await api("trainingListPhotos",{studentId:student.studentId});if(version!==state.mediaVersion)return;$("before-status").textContent="";renderGallery('before',result.photos.before,student.studentId,version);renderGallery('after',result.photos.after,student.studentId,version);}catch(error){if(version===state.mediaVersion)$("before-status").textContent=error.message;}};
-  const reports=async()=>{try{const result=await api("trainingReports",{studentId:student.studentId});if(version!==state.mediaVersion)return;$("report-list").innerHTML=result.reports.length?result.reports.filter(file=>/^[A-Za-z0-9_-]{10,100}$/.test(file.id)).map(file=>`<a class="pdf-link" href="https://drive.google.com/file/d/${file.id}/view" target="_blank" rel="noopener noreferrer">Xem phiếu kiểm tra · ${esc(file.name)}</a>`).join(''):'<p class="muted">Chưa có phiếu PDF.</p>';}catch(error){if(version===state.mediaVersion)$("report-list").textContent=error.message;}};
+  const reports = async () => {
+    const list = $("report-list");
+    try {
+      const result = await api("trainingReports", {studentId: student.studentId});
+      if (version !== state.mediaVersion) return;
+      const files = result.reports.filter(file => /^[A-Za-z0-9_-]{10,100}$/.test(file.id));
+      if (!files.length) list.textContent = "Chưa có phiếu PDF.";
+      for (const file of files) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "pdf-link";
+        button.textContent = "Xem phiếu kiểm tra · " + file.name;
+        button.addEventListener("click", async () => {
+          if (state.busy) return;
+          button.disabled = true;
+          state.busy++;
+          try {
+            const result = await api("trainingViewReport", {studentId: student.studentId, fileId: file.id});
+            if (version !== state.mediaVersion || state.studentId !== student.studentId || !$("intake-dialog").open) return;
+            showReportPreview(file.name, result.base64);
+          } catch (error) {
+            if (version === state.mediaVersion) toast(error.message, true);
+          } finally {
+            state.busy--;
+            button.disabled = false;
+          }
+        });
+        list.append(button);
+      }
+    } catch (error) {
+      if (version === state.mediaVersion) list.textContent = error.message;
+    }
+  };
   await Promise.all([photos(),reports()]);
 }
 function renderGallery(category,files,studentId,version){
@@ -433,6 +502,10 @@ function wireEvents(){
   $('copy-week').addEventListener('click',()=>void runButton($('copy-week'),async()=>{if(isTrainingAdmin()&&!state.weekCoach){toast('Hãy chọn một HLV trước khi sao chép lịch.',true);return;}const result=await api('trainingCopyWeek',{week:state.week,coach:isTrainingAdmin()?state.weekCoach:state.user.username,requestId:crypto.randomUUID()});invalidateWeekCache(state.week);await loadWeek(true);toast('Đã chép '+result.copied+' ca. Bỏ qua '+result.skipped+' ca đã có lịch hoặc học viên không còn đang học.');}));
   $('slot-form').addEventListener('submit',event=>{event.preventDefault();void runButton($('save-slot'),()=>saveSlot());});$('clear-slot').addEventListener('click',()=>void runButton($('clear-slot'),()=>saveSlot(true)));$('close-slot').addEventListener('click',()=>{if(!state.busy)$('slot-dialog').close();});
   $('slot-dialog').addEventListener('cancel',event=>{if(state.busy)event.preventDefault();});
+  $('close-report').addEventListener('click', closeReportPreview);
+  $('report-dialog').addEventListener('close', () => {
+    if (!$('report-dialog').open) clearReportPreview();
+  });
   $('close-image').addEventListener('click',()=>{$('image-dialog').close();$('image-preview').removeAttribute('src');});
   $('close-intake').addEventListener('click',closeIntakeDialog);
   $('intake-dialog').addEventListener('cancel',event=>{event.preventDefault();closeIntakeDialog();});
