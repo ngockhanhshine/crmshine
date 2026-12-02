@@ -475,7 +475,7 @@
                                 class="w-full px-2.5 py-1.5 text-xs font-semibold border border-[#D1DFCE] rounded bg-white text-[#132A1C]">
                                 <option value="">-- Chưa phân bổ (Trống) --</option>
                             </select>
-                            <p id="staff-lock-note" class="hidden text-[11px] text-[#4A6354] mt-1">Chuyên viên tư vấn không thể chuyển data cho người khác.</p>
+                            <p id="staff-lock-note" class="hidden text-[11px] text-[#4A6354] mt-1">Chỉ Admin có thể chuyển khách sang người phụ trách khác.</p>
                             <label for="field-coach" class="block text-xs font-semibold text-[#4A6354] mt-3 mb-1">Huấn luyện viên phụ trách</label>
                             <select id="field-coach" class="w-full px-2.5 py-1.5 text-xs border border-[#D1DFCE] rounded bg-white"></select>
                         </div>
@@ -1049,7 +1049,18 @@
                     throw new Error("Bản triển khai trả phản hồi chưa đúng định dạng CRM (" + String(result.status || "thiếu trạng thái") + ").");
                 }
                 const customers = result.rows.map(parseCustomerRow);
-                if (silent && JSON.stringify(customers) === JSON.stringify(state.customers)) return false;
+                const coachSalesChanged = coachSalesEnabled !== (result.coachSales === true);
+                coachSalesEnabled = result.coachSales === true;
+                if (coachSalesChanged && state.currentUser) {
+                    document.getElementById("add-customer-button").classList.toggle("hidden", !canAddCustomer());
+                    if (isAdminRole()) {
+                        populateStaffDropdowns();
+                        document.getElementById("filter-staff").value = state.selectedStaff;
+                    }
+                    const modal = document.getElementById("customer-modal");
+                    if (!modal.classList.contains("hidden")) closeCustomerModal();
+                }
+                if (silent && !coachSalesChanged && JSON.stringify(customers) === JSON.stringify(state.customers)) return false;
                 state.customers = customers;
                 return true;
             } catch (error) {
@@ -1263,7 +1274,22 @@
         function isCoachRole() { return roleName() === "huấn luyện viên"; }
         function isAccountantRole() { return roleName() === "kế toán"; }
         function canReviewPayments() { return isAdminRole() || isAccountantRole(); }
-        function isConsultantRole() { return !!state.currentUser && !isAdminRole() && !isCoachRole() && !isAccountantRole(); }
+        let coachSalesEnabled = false;
+
+        function canAddCustomer() {
+            return !isAccountantRole() && (!isCoachRole() || coachSalesEnabled);
+        }
+
+        function salesStaff() {
+            return state.users.filter(user => {
+                const role = user.role.trim().toLowerCase();
+                return role !== "kế toán" && (coachSalesEnabled || role !== "huấn luyện viên");
+            });
+        }
+
+        function isOwnSalesCustomer(customer) {
+            return !!customer && (customer.nhanVien || "").trim().toLowerCase() === state.currentUser.username.trim().toLowerCase();
+        }
 
         function shippingCustomers() {
             return state.customers.filter(c => !c.trackingCode && classifyCustomer(c).code === "CLOSED" && calcTotalPaid(c) > 0);
@@ -1349,14 +1375,15 @@
         }
 
         function applyCustomerPermissions(customer) {
-            const restricted = isCoachRole() || isAccountantRole();
+            const trainingOnly = isCoachRole() && !(coachSalesEnabled && (!customer || isOwnSalesCustomer(customer)));
+            const restricted = trainingOnly || isAccountantRole();
             document.querySelectorAll("#customer-form input, #customer-form select, #customer-form textarea, #eye-tag-options button").forEach(control => {
                 if (control.type !== "hidden") control.disabled = restricted;
             });
             document.getElementById("field-coach").disabled = !isAdminRole();
             document.getElementById("field-nhanVien").disabled = !isAdminRole();
             document.getElementById("field-trackingCode").disabled = !isAccountantRole();
-            if (isCoachRole()) {
+            if (trainingOnly) {
                 for (let n = 1; n <= 8; n++) {
                     document.getElementById("field-nopLan" + n).disabled = false;
                     document.getElementById("field-ngayNopLan" + n).disabled = false;
@@ -1364,7 +1391,7 @@
             }
             for (const category of ["before", "report", "after"]) {
                 document.getElementById("customer-photo-" + category).disabled = !customer ||
-                    isAccountantRole() || (isCoachRole() && category !== "after");
+                    isAccountantRole() || (trainingOnly && category !== "after");
             }
         }
 
@@ -1381,7 +1408,7 @@
             document.getElementById("payment-nav").classList.toggle("hidden", !canReviewPayments());
             document.getElementById("shipping-nav").classList.toggle("hidden", !canReviewPayments());
             document.getElementById("training-nav").classList.toggle("hidden", !(isCoachRole() || isAdminRole()));
-            document.getElementById("add-customer-button").classList.toggle("hidden", isCoachRole() || isAccountantRole());
+            document.getElementById("add-customer-button").classList.toggle("hidden", !canAddCustomer());
             document.getElementById("staff-nav").classList.toggle("hidden", !isAdmin);
             document.getElementById("header-user-name").textContent = state.currentUser.username;
             document.getElementById("header-user-role").textContent = state.currentUser.role;
@@ -1412,7 +1439,7 @@
             filterSelect.innerHTML = `<option value="ALL">Tất cả Team</option>`;
             modalSelect.innerHTML = `<option value="">-- Chưa phân bổ --</option>`;
 
-            state.users.filter(u => !["huấn luyện viên", "kế toán"].includes(u.role.trim().toLowerCase())).forEach(u => {
+            salesStaff().forEach(u => {
                 filterSelect.innerHTML += `<option value="${escapeHtml(u.username)}">${escapeHtml(u.username)}</option>`;
                 modalSelect.innerHTML += `<option value="${escapeHtml(u.username)}">${escapeHtml(u.username)} (${escapeHtml(u.role)})</option>`;
             });
@@ -1423,7 +1450,10 @@
          */
         function getScopedCustomers() {
             if (isAccountantRole()) return state.customers;
-            if (isCoachRole()) return state.customers.filter(c => (c.coach || "").toLowerCase() === state.currentUser.username.toLowerCase());
+            if (isCoachRole()) {
+                return state.customers.filter(c => (c.coach || "").trim().toLowerCase() === state.currentUser.username.trim().toLowerCase() ||
+                    (coachSalesEnabled && isOwnSalesCustomer(c)));
+            }
             if (!isAdminRole()) {
                 return state.customers.filter(c => (c.nhanVien || "").toLowerCase() === state.currentUser.username.toLowerCase());
             }
@@ -1445,7 +1475,7 @@
         }
 
         function refreshDashboardAndTable() {
-            const scoped = getScopedCustomers();
+            const scoped = getScopedCustomers().filter(c => !isCoachRole() || !coachSalesEnabled || isOwnSalesCustomer(c));
             const ym = state.selectedMonth; // Định dạng "YYYY-MM"
 
             let countReceived = 0;
@@ -1635,6 +1665,7 @@
             // Lọc theo KPI nếu đang bật
             if (state.activeKpiFilter) {
                 list = list.filter(c => {
+                    if (isCoachRole() && coachSalesEnabled && !isOwnSalesCustomer(c)) return false;
                     if (state.activeKpiFilter === "RECEIVED") {
                         return c.ngayDangKy && c.ngayDangKy.startsWith(ym);
                     }
@@ -1701,7 +1732,7 @@
                 // Cột Nhân viên: Nếu là Admin và data chưa có nhân viên -> Hiện dropdown giao việc nhanh
                 let staffCellHtml = "";
                 if (isAdmin && (!c.nhanVien || c.nhanVien.trim() === "")) {
-                    const options = state.users.filter(u => !["huấn luyện viên", "kế toán"].includes(u.role.trim().toLowerCase())).map(u => `<option value="${escapeHtml(u.username)}">${escapeHtml(u.username)}</option>`).join("");
+                    const options = salesStaff().map(u => `<option value="${escapeHtml(u.username)}">${escapeHtml(u.username)}</option>`).join("");
                     staffCellHtml = `
                         <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
                             <select id="assign-select-${c.id}" class="text-xs border border-[#D1DFCE] rounded px-2 py-1 bg-white text-[#132A1C]">
@@ -2108,7 +2139,7 @@
         }
 
         function openCustomerModal(customerId) {
-            if (!customerId && (isCoachRole() || isAccountantRole())) return;
+            if (!customerId && !canAddCustomer()) return;
             const modal = document.getElementById("customer-modal");
             const isAdmin = isAdminRole();
 
@@ -2131,7 +2162,7 @@
             // Cập nhật danh sách nhân viên trong select của Modal
             const staffSelect = document.getElementById("field-nhanVien");
             staffSelect.innerHTML = `<option value="">-- Chưa phân bổ (Trống) --</option>` +
-                state.users.filter(u => !["huấn luyện viên", "kế toán"].includes(u.role.trim().toLowerCase())).map(u => `<option value="${escapeHtml(u.username)}">${escapeHtml(u.username)} (${escapeHtml(u.role)})</option>`).join("");
+                salesStaff().map(u => `<option value="${escapeHtml(u.username)}">${escapeHtml(u.username)} (${escapeHtml(u.role)})</option>`).join("");
 
             const currentCustomer = state.customers.find(c => c.id === customerId);
             if (currentCustomer?.nhanVien && ![...staffSelect.options].some(option => option.value === currentCustomer.nhanVien)) {
@@ -2332,6 +2363,8 @@
                     address: customer.diaChi,
                     coach: customer.coach,
                     trackingCode: customer.trackingCode,
+                    coachSalesEdit: coachSalesEnabled && isCoachRole() &&
+                        isOwnSalesCustomer(state.customers.find(c => c.id === customer.id)),
                     previousCoach: state.customers.find(c => c.id === customer.id)?.coach || "",
                     previousTrackingCode: state.customers.find(c => c.id === customer.id)?.trackingCode || "",
                     data: CUSTOMER_COLUMNS.map(field => field === "phanBoNoiBo" ? "" : customer[field])
