@@ -65,6 +65,7 @@ td:last-child {
 .payroll-head h2 {margin:0;font-size:23px}
 .payroll-head p {margin:5px 0;color:#557164}
 .payroll-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch}
+.payroll-grid.coach {grid-template-columns:repeat(4,minmax(0,1fr))}
 .pay-panel {display:flex;flex-direction:column;min-width:0;border:1px solid #CFE8D2;border-radius:12px;background:#f7fbf8;padding:16px}
 .pay-panel h3 {margin:0 0 12px;font-size:17px;color:#1D7A4D;border-bottom:1px solid #CFE8D2;padding-bottom:12px}
 .pay-panel td {padding:9px 0;vertical-align:top;overflow-wrap:anywhere;font-size:14px}
@@ -81,7 +82,8 @@ td:last-child {
 .grand-total small {display:block;margin-top:8px}
 summary {cursor:pointer;color:#1D7A4D;font-weight:600}
 [hidden] {display:none!important}
-@media(max-width:760px){.payroll-grid {grid-template-columns:1fr}.pay-panel {padding:14px}.amount-value {font-size:27px}}
+@media(max-width:1100px){.payroll-grid.coach {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.payroll-grid,.payroll-grid.coach {grid-template-columns:1fr}.pay-panel {padding:14px}.amount-value {font-size:27px}}
  @media print {
   #login,#print,#logout {
   display:none}
@@ -89,6 +91,7 @@ body {
   background:white}
 section {break-inside:avoid;padding:10px;border:0}
 .payroll-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.payroll-grid.coach {grid-template-columns:repeat(4,minmax(0,1fr))}
 .pay-panel {padding:10px;break-inside:avoid}
 .amount-value {font-size:20px}
 .grand-total {print-color-adjust:exact;-webkit-print-color-adjust:exact;background:white;color:#1D7A4D;border:2px solid #1D7A4D}
@@ -136,6 +139,8 @@ main {margin:0;padding:0}
    // URL triển khai Apps Script: chỉ cần sửa dòng dưới khi đổi URL.
 const APP_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyoKHYhyDYbV3hB4CCd3rl5HJR3E-LvKIC8838QQ1_E9a84H484tck4ylSYU6Sh4csb/exec';
 
+const API_VERSION = '2026-12-02-role-v2';
+const roleKey = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/[^a-z0-9]/g,'');
 const $ = id => document.getElementById(id);
 const fmt = n => n === null ? 'Chưa xác định' : new Intl.NumberFormat('vi-VN').format(n) + ' đ';
 
@@ -176,6 +181,7 @@ function render(data) {
     el('p', w, $('results')).className = 'warn';
   }
   for (const s of data.results) {
+    const isCoach = roleKey(s.role) === 'huanluyenvien';
     const box = el('section', '', $('results'));
     const head = el('div', '', box);
     head.className = 'payroll-head';
@@ -183,7 +189,7 @@ function render(data) {
     el('h2', s.name + ' · ' + data.month, identity);
     el('p', s.role + ' | TẠM TÍNH', identity);
     const grid = el('div', '', box);
-    grid.className = 'payroll-grid';
+    grid.className = 'payroll-grid' + (isCoach ? ' coach' : '');
     const pct = n => n == null || !Number.isFinite(n) ? 'Chưa xác định' : new Intl.NumberFormat('vi-VN', {maximumFractionDigits:2}).format(n) + '%';
     function panel(title, items, progress, label, value) {
       const card = el('div', '', grid);
@@ -212,24 +218,20 @@ function render(data) {
       return {card,amount};
     }
     const baseItems = [['Lương cứng theo cơ chế',fmt(s.base)]];
-    if (s.isCoach) {
-      baseItems.push(['Học viên phụ trách',s.students],['Chỉ tiêu học viên','Chưa thiết lập']);
+    if (isCoach) {
+      baseItems.push(['Học viên phụ trách',s.students],['Chỉ tiêu học viên',s.target || 'Chưa thiết lập'],['Hoàn thành chỉ tiêu',pct(s.studentPercent)]);
     } else {
       baseItems.push(['OKR chỉ tiêu tháng',s.okr == null ? 'Chưa thiết lập' : s.okr],['Ca tư vấn thực tế',s.cases],['Hoàn thành OKR',pct(s.okrPercent)]);
     }
-    panel('01 · Lương cứng',baseItems,s.isCoach ? null : s.okrPercent,'Lương cứng nhận',s.basePay);
+    panel('01 · Lương cứng',baseItems,isCoach ? s.studentPercent : s.okrPercent,'Lương cứng nhận',s.basePay);
     const revenuePercent = s.target > 0 ? s.revenue / s.target * 100 : null;
     const commissionItems = [];
-    if (!s.isCoach || s.revenue || s.commission) {
+    if (!isCoach) {
       commissionItems.push(['Doanh thu chỉ tiêu',fmt(s.target)],['Doanh thu thực tế',fmt(s.revenue)],['Hoàn thành doanh thu',pct(revenuePercent)],['Tỷ lệ hoa hồng',pct(s.rate*100)],['Doanh thu đợt 1–2',fmt(s.early)],['Doanh thu đợt 3+',fmt(s.late)],['Hoa hồng tư vấn',fmt(s.commission)]);
+    } else {
+      commissionItems.push(['Doanh thu tư vấn thực tế',fmt(s.revenue)],['Chỉ tiêu doanh thu tư vấn','Chưa thiết lập riêng'],['Hoa hồng tư vấn',fmt(s.commission)]);
     }
-    if (s.isCoach || s.coachShare || s.kpiPay) {
-      commissionItems.push(['Doanh thu HLV đợt 3+',fmt(s.coachRevenue)],['Điểm KPI HLV',s.points],['Lương KPI',fmt(s.kpiPay)],['Hoa hồng chuyển HLV',fmt(s.coachShare)]);
-    }
-    const commissionPanel = panel('02 · Hoa hồng',commissionItems,s.isCoach ? null : revenuePercent,'Tiền hoa hồng nhận',s.commission+s.coachShare);
-    if (s.isCoach || s.kpiPay) {
-      el('p','Lương KPI cộng riêng vào tổng: '+fmt(s.kpiPay),commissionPanel.amount).className='amount-label';
-    }
+    panel('02 · Hoa hồng',commissionItems,isCoach ? null : revenuePercent,'Tiền hoa hồng nhận',s.commission);
     const marketingItems = [['Hình thức Marketing',s.marketing === 'support' ? 'Support' : s.marketing === 'free' ? 'Free' : 'Chưa thiết lập']];
     if (s.marketing === 'support') marketingItems.push(['Mức hỗ trợ',fmt(1000000)]);
     if (s.marketing === 'free') marketingItems.push(['Doanh thu tự mang về',fmt(s.marketingRevenue)],['Tỷ lệ thưởng','5%']);
@@ -239,6 +241,12 @@ function render(data) {
       const note = el('p',(s.marketingStatus === 'Không duyệt' ? 'Lý do không duyệt: ' : 'Ghi chú Marketing: ') + s.marketingNote,marketingPanel.card);
       note.className = 'marketing-note' + (s.marketingStatus === 'Không duyệt' ? ' warn' : '');
       marketingPanel.card.insertBefore(note,marketingPanel.amount);
+    }
+    if (isCoach) {
+      const teaching = panel('04 · Hoa hồng giảng dạy',[
+        ['Học viên phụ trách',s.students],['Doanh thu đợt 3–8 trong tháng',fmt(s.coachRevenue)],['Hoa hồng gốc đợt 3–8',fmt(s.coachCommissionBase)],['Tỷ lệ chia hoa hồng','30% hoa hồng gốc'],['Điểm KPI HLV',s.points],['Lương KPI',fmt(s.kpiPay)]
+      ],null,'Hoa hồng giảng dạy nhận',s.coachShare);
+      if (s.kpiPay) el('p','Lương KPI cộng riêng vào tổng: '+fmt(s.kpiPay),teaching.amount).className='amount-label';
     }
     const total = el('div','',box);
     total.className = 'grand-total';
@@ -288,6 +296,9 @@ $('load').onclick = async () => {
     }
     if (result.data.results[0].period !== month) throw new Error('API chưa cập nhật cơ chế lương theo tháng');
     if (typeof result.data.results[0].marketingStatus !== 'string') throw new Error('API chưa cập nhật duyệt Marketing Bonus');
+    if (result.data.version !== API_VERSION) throw new Error('Web App đang chạy phiên bản cũ. Hãy triển khai Code.gs phiên bản mới');
+    const staff = result.data.results[0];
+    if (staff.isCoach !== (roleKey(staff.role) === 'huanluyenvien')) throw new Error('Vị trí và công thức lương không đồng nhất');
     render(result.data);
   } catch (e) {
     if (version !== requestVersion) return;
