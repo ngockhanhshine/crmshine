@@ -169,9 +169,8 @@ function clearPayroll() {
   $('status').textContent = '';
   $('load').disabled = false;
 }
-$('user').addEventListener('input', clearPayroll);
-$('month').addEventListener('input', clearPayroll);
-$('code').addEventListener('input', clearPayroll);
+// Không xóa phiếu lương khi trình duyệt tự điền thông tin.
+// Chỉ xóa khi đăng xuất hoặc chủ động yêu cầu tính lương mới.
 $('logout').onclick = () => {
   clearPayroll();
   $('user').value = '';
@@ -303,9 +302,14 @@ function render(data) {
 }
 
 $('load').onclick = async () => {
-  const version = ++requestVersion;
   const user = $('user').value.trim().toLowerCase();
   const month = $('month').value;
+  const password = $('code').value;
+  if (!user || !password || !month) {
+    $('status').textContent = 'Vui lòng nhập tài khoản, mật khẩu và tháng lương. Phiếu đang xem vẫn được giữ nguyên.';
+    return;
+  }
+  const version = ++requestVersion;
   $('logout').hidden = true;
   $('results').replaceChildren();
   $('print').hidden = true;
@@ -319,9 +323,9 @@ $('load').onclick = async () => {
       redirect: 'follow',
       body: JSON.stringify({
         action: 'payroll',
-        user: $('user').value.trim(),
-        password: $('code').value,
-        month: $('month').value
+        user,
+        password,
+        month
       })
     });
     if (!response.ok) throw new Error('HTTP ' + response.status);
