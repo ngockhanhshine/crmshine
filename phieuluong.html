@@ -98,7 +98,11 @@ section {break-inside:avoid;padding:10px;border:0}
 header {background:white;color:#1D7A4D;padding:10px}
 main {margin:0;padding:0}
 }
-  </style>
+  
+.admin-kpis{display:grid;grid-template-columns:1fr 1fr;gap:16px}.admin-kpi{padding:20px;background:#EEF8F0;border-radius:12px}.admin-kpi strong{display:block;font-size:clamp(22px,3vw,36px);color:#1D7A4D}.admin-table{width:100%;border-collapse:collapse}.admin-table td,.admin-table th{padding:12px 8px;border-bottom:1px solid #CFE8D2;text-align:left}.admin-table td:last-child,.admin-table th:last-child{text-align:right}.admin-table tfoot{font-weight:bold;background:#EEF8F0}.admin-sub{color:#526b5d;font-size:13px}.admin-total{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-weight:bold;color:#1D7A4D;margin-top:12px}@media(max-width:600px){.admin-kpis{grid-template-columns:1fr}}
+
+.admin-chart{margin:20px 0 6px}.admin-chart-bar{display:flex;gap:5px;height:14px;overflow:hidden;border-radius:8px}.admin-chart-segment{min-width:0;border-radius:7px;print-color-adjust:exact;-webkit-print-color-adjust:exact}.admin-chart-legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:9px;font-size:13px;color:#526b5d}.admin-chart-key{display:inline-flex;align-items:center;gap:5px}.admin-chart-dot{width:8px;height:8px;border-radius:50%;flex:none;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+</style>
  </head>
  <body>
   <header>
@@ -139,7 +143,7 @@ main {margin:0;padding:0}
    // URL triển khai Apps Script: chỉ cần sửa dòng dưới khi đổi URL.
 const APP_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyoKHYhyDYbV3hB4CCd3rl5HJR3E-LvKIC8838QQ1_E9a84H484tck4ylSYU6Sh4csb/exec';
 
-const API_VERSION = '2026-12-02-role-v2';
+const API_VERSION = '2026-12-03-admin-v1';
 const roleKey = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/[^a-z0-9]/g,'');
 const $ = id => document.getElementById(id);
 const fmt = n => n === null ? 'Chưa xác định' : new Intl.NumberFormat('vi-VN').format(n) + ' đ';
@@ -173,10 +177,43 @@ $('logout').onclick = () => {
   $('user').value = '';
   $('code').value = '';
 };
+function renderAdmin(data){
+  const root=$('results'), a=data.summary;
+  const pct=n=>a.revenue>0?new Intl.NumberFormat('vi-VN',{maximumFractionDigits:2}).format(n/a.revenue*100)+'%':'Không xác định';
+  const top=el('section','',root);el('h2','Tổng quan quỹ lương · '+data.month,top);
+  el('p','Tạm tính theo các khoản thực nộp trong tháng.',top).className='admin-sub';
+  const grid=el('div','',top);grid.className='admin-kpis';
+  for(const [label,value,note] of [['Tổng quỹ lương',a.payroll,pct(a.payroll)+' doanh thu'],['Tổng doanh thu',a.revenue,'Tất cả khoản nộp hợp lệ trong tháng']]){
+    const c=el('div','',grid);c.className='admin-kpi';el('p',label,c);el('strong',fmt(value),c);el('p',note,c);
+  }
+  const chart=el('div','',top);chart.className='admin-chart';
+  const sum=items=>items.reduce((n,item)=>n+Number(item.amount),0);
+  const groups=[['Tư vấn',sum(a.sales),'#1D7A4D'],['HLV',sum(a.training),'#69AB82'],['Marketing',sum(a.marketing),'#D4A34C']];
+  const revenue=Number(a.revenue), payroll=groups.reduce((n,g)=>n+g[1],0);
+  const remainder=revenue-payroll;
+  groups.push(['Còn lại',remainder,'#DDE5DF']);
+  const scale=Math.max(revenue,payroll,0);
+  if(scale>0 && groups.slice(0,3).every(g=>Number.isFinite(g[1])&&g[1]>=0)){
+    const bar=el('div','',chart);bar.className='admin-chart-bar';bar.setAttribute('role','img');bar.setAttribute('aria-label',groups.map(g=>g[0]+' '+pct(g[1])).join(', '));
+    for(const [label,value,color] of groups){if(value<=0)continue;const seg=el('div','',bar);seg.className='admin-chart-segment';seg.style.flex=String(value)+' 1 0px';seg.style.backgroundColor=color;seg.title=label+': '+fmt(value)+' ('+pct(value)+')';}
+  }
+  const legend=el('div','',chart);legend.className='admin-chart-legend';
+  for(const [label,value,color] of groups){const key=el('span','',legend);key.className='admin-chart-key';const dot=el('span','',key);dot.className='admin-chart-dot';dot.style.backgroundColor=color;el('span',label+' '+pct(value),key);key.title=fmt(value);}
+  if(revenue<=0)el('p','Chưa có doanh thu dương để tính tỷ trọng.',chart).className='admin-sub';
+  if(remainder<0)el('p','Quỹ lương vượt doanh thu: '+fmt(-remainder)+'. Thanh biểu đồ thể hiện cơ cấu quỹ lương.',chart).className='warn';
+  for(const [title,items] of [['02 · Chi phí tư vấn và bán hàng',a.sales],['03 · Chi phí huấn luyện',a.training],['04 · Marketing Bonus',a.marketing]]){
+    const box=el('section','',root);el('h2',title,box);const t=el('table','',box);t.className='admin-table';const head=el('tr','',el('thead','',t));for(const h of ['Nhân sự / Khoản chi','Số tiền'])el('th',h,head);
+    const body=el('tbody','',t);let total=0;for(const item of items){const r=el('tr','',body);const cell=el('td',item.name,r);el('div',item.label,cell).className='admin-sub';el('td',fmt(item.amount),r);total+=item.amount;}
+    const foot=el('tr','',el('tfoot','',t));el('td','Tổng',foot);el('td',fmt(total),foot);el('p',pct(total)+' trên doanh thu',box).className='admin-total';
+  }
+  if(a.warnings.length){const box=el('section','',root);const d=el('details','',box);el('summary','Cảnh báo đối soát ('+a.warnings.length+')',d);for(const w of a.warnings)el('p',w,d).className='warn';}
+  if(data.results.length)el('h2','Phiếu lương cá nhân của Admin',root);
+}
 function render(data) {
   $('load').disabled = false;
   $('status').textContent = 'Đã tính từ dữ liệu nguồn. Kết quả tạm tính.';
   $('results').replaceChildren();
+  if(data.mode==='admin')renderAdmin(data);
   for (const w of data.warnings) {
     el('p', w, $('results')).className = 'warn';
   }
@@ -291,14 +328,16 @@ $('load').onclick = async () => {
     const result = await response.json();
     if (!result.ok) throw new Error(result.error);
     if (version !== requestVersion) return;
-    if (result.data.month !== month || result.data.results.length !== 1 || result.data.results[0].id !== user) {
-      throw new Error('API chưa áp dụng phân quyền cá nhân. Cần cập nhật Code.gs');
+    const data=result.data;
+    if(data.version!==API_VERSION)throw new Error('Web App đang chạy phiên bản cũ. Hãy triển khai Code.gs phiên bản mới');
+    if(data.month!==month || !Array.isArray(data.results))throw new Error('Kỳ lương không hợp lệ');
+    if(data.mode==='admin'){
+      if(!data.summary || data.results.length>1)throw new Error('Dữ liệu quản trị không hợp lệ');
+    }else if(data.mode!=='personal'||data.results.length!==1)throw new Error('API chưa áp dụng phân quyền cá nhân');
+    for(const staff of data.results){
+      if(staff.id!==user||staff.period!==month||typeof staff.marketingStatus!=='string')throw new Error('Dữ liệu cá nhân không hợp lệ');
+      if(staff.isCoach!==(roleKey(staff.role)==='huanluyenvien'))throw new Error('Vị trí và công thức lương không đồng nhất');
     }
-    if (result.data.results[0].period !== month) throw new Error('API chưa cập nhật cơ chế lương theo tháng');
-    if (typeof result.data.results[0].marketingStatus !== 'string') throw new Error('API chưa cập nhật duyệt Marketing Bonus');
-    if (result.data.version !== API_VERSION) throw new Error('Web App đang chạy phiên bản cũ. Hãy triển khai Code.gs phiên bản mới');
-    const staff = result.data.results[0];
-    if (staff.isCoach !== (roleKey(staff.role) === 'huanluyenvien')) throw new Error('Vị trí và công thức lương không đồng nhất');
     render(result.data);
   } catch (e) {
     if (version !== requestVersion) return;
