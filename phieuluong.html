@@ -102,6 +102,8 @@ main {margin:0;padding:0}
 .admin-kpis{display:grid;grid-template-columns:1fr 1fr;gap:16px}.admin-kpi{padding:20px;background:#EEF8F0;border-radius:12px}.admin-kpi strong{display:block;font-size:clamp(22px,3vw,36px);color:#1D7A4D}.admin-table{width:100%;border-collapse:collapse}.admin-table td,.admin-table th{padding:12px 8px;border-bottom:1px solid #CFE8D2;text-align:left}.admin-table td:last-child,.admin-table th:last-child{text-align:right}.admin-table tfoot{font-weight:bold;background:#EEF8F0}.admin-sub{color:#526b5d;font-size:13px}.admin-total{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-weight:bold;color:#1D7A4D;margin-top:12px}@media(max-width:600px){.admin-kpis{grid-template-columns:1fr}}
 
 .admin-chart{margin:20px 0 6px}.admin-chart-bar{display:flex;gap:5px;height:14px;overflow:hidden;border-radius:8px}.admin-chart-segment{min-width:0;border-radius:7px;print-color-adjust:exact;-webkit-print-color-adjust:exact}.admin-chart-legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:9px;font-size:13px;color:#526b5d}.admin-chart-key{display:inline-flex;align-items:center;gap:5px}.admin-chart-dot{width:8px;height:8px;border-radius:50%;flex:none;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+
+#confirmDialog{border:0;border-radius:16px;padding:30px;max-width:min(420px,90vw);width:100%;text-align:center;color:#18382a;box-shadow:0 12px 60px #0003}#confirmDialog::backdrop{background:#0007}#closeConfirm{position:absolute;right:10px;top:6px;width:auto;background:transparent;color:#18382a;border:0;font-size:24px}#confirmDialog h2{color:#1D7A4D}#confirmStatus{color:#885600}button:disabled{opacity:.6;cursor:default}@media print{#confirm,#confirmStatus,#confirmDialog{display:none!important}}
 </style>
  </head>
  <body>
@@ -135,6 +137,14 @@ main {margin:0;padding:0}
    <button id="logout" hidden>Đăng xuất / Xóa phiếu lương</button>
    <div id="results">
    </div>
+   <button hidden id="confirm">Xác nhận</button>
+   <p id="confirmStatus" role="status" hidden></p>
+   <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+     <button id="closeConfirm" aria-label="Đóng">×</button>
+     <div style="font-size:44px;color:#1D7A4D" aria-hidden="true">✓</div>
+     <h2 id="confirmTitle">Xác nhận thành công</h2>
+     <p>Thông tin xác nhận lương đã được lưu.</p>
+   </dialog>
    <button hidden="" id="print" onclick="window.print()">
     In / Lưu PDF
    </button>
@@ -143,7 +153,7 @@ main {margin:0;padding:0}
    // URL triển khai Apps Script: chỉ cần sửa dòng dưới khi đổi URL.
 const APP_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyoKHYhyDYbV3hB4CCd3rl5HJR3E-LvKIC8838QQ1_E9a84H484tck4ylSYU6Sh4csb/exec';
 
-const API_VERSION = '2026-12-03-customer-v2';
+const API_VERSION = '2026-12-11-confirm-v1';
 const roleKey = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/[^a-z0-9]/g,'');
 const $ = id => document.getElementById(id);
 const fmt = n => n === null ? 'Chưa xác định' : new Intl.NumberFormat('vi-VN').format(n) + ' đ';
@@ -161,8 +171,35 @@ function el(tag, text, parent) {
 }
 
 let requestVersion = 0;
+let confirmToken = null;
+function resetConfirmation(){
+  confirmToken=null;$('confirm').hidden=true;$('confirm').disabled=false;$('confirm').textContent='Xác nhận';
+  $('confirmStatus').hidden=true;$('confirmStatus').textContent='';
+  if($('confirmDialog').open)$('confirmDialog').close();
+}
+$('closeConfirm').onclick=()=>$('confirmDialog').close();
+$('confirm').onclick=async()=>{
+  const token=confirmToken, version=requestVersion;
+  if(!token)return;
+  $('confirm').disabled=true;$('confirmStatus').hidden=false;$('confirmStatus').textContent='Đang xác nhận…';
+  try{
+    // Apps Script không cung cấp IP khách; lấy IP công khai từ trình duyệt.
+    const ipResponse=await fetch('https://api64.ipify.org?format=json',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});
+    if(!ipResponse.ok)throw Error('Không lấy được địa chỉ IP');
+    const {ip}=await ipResponse.json();
+    if(!ip)throw Error('Không lấy được địa chỉ IP');
+    if(version!==requestVersion)return;
+    const response=await fetch(APP_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},credentials:'omit',redirect:'follow',body:JSON.stringify({action:'confirm',token,ip})});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    const result=await response.json();if(!result.ok)throw Error(result.error);
+    if(version!==requestVersion)return;
+    $('confirm').textContent='Đã xác nhận';$('confirmStatus').textContent='Đã lưu xác nhận kỳ lương.';
+    $('confirmDialog').showModal();
+  }catch(e){if(version===requestVersion){$('confirmStatus').textContent='Chưa xác nhận: '+e.message;$('confirm').disabled=false;}}
+};
 function clearPayroll() {
   requestVersion++;
+  resetConfirmation();
   $('results').replaceChildren();
   $('print').hidden = true;
   $('logout').hidden = true;
@@ -297,6 +334,8 @@ function render(data) {
       el('p', (String(p.customerName || '').trim() || 'Khách hàng chưa có tên (dòng ' + p.row + ')') + ' · Đợt ' + p.stage + ' · ' + fmt(p.amount), d);
     }
   }
+  confirmToken=data.results.length===1?data.confirmToken:null;
+  $('confirm').hidden=!confirmToken;
   $('print').hidden = false;
   $('logout').hidden = false;
 }
@@ -310,6 +349,7 @@ $('load').onclick = async () => {
     return;
   }
   const version = ++requestVersion;
+  resetConfirmation();
   $('logout').hidden = true;
   $('results').replaceChildren();
   $('print').hidden = true;
