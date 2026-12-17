@@ -175,6 +175,8 @@ function toast(message, error=false) {
   const node=document.createElement("div"); node.className="toast"+(error?" error":"");node.textContent=message;$("toasts").append(node);setTimeout(()=>node.remove(),3500);
 }
 function errorMessage(status) {
+  if (status === "report_column_conflict") return "Cột lưu phiếu PDF không đúng định dạng. Hãy báo Admin kiểm tra.";
+  if (status === "invalid_request") return "Máy chủ chưa hỗ trợ thao tác này. Hãy kiểm tra phiên bản Apps Script đã triển khai.";
   if (status === "report_not_found") return "Không tìm thấy phiếu hoặc phiếu không còn mở được.";
   if (status === "report_too_large") return "Phiếu vượt quá giới hạn xem 10 MB.";
   if (status === "invalid_report") return "Phiếu PDF chưa hợp lệ.";
